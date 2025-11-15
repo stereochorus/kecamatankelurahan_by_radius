@@ -1,9 +1,16 @@
 # API Penentuan Ring Berdasarkan Koordinat atau Alamat
 
+[![Security Grade](https://img.shields.io/badge/security-enterprise-brightgreen)](SECURITY.md)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D14-brightgreen)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/license-ISC-blue)](LICENSE)
+
 API berbasis Node.js dengan Fastify untuk menentukan ring (zona radius) dari suatu koordinat tujuan atau alamat (kecamatan/kelurahan) relatif terhadap titik pusat.
+
+**🔒 Enterprise-Grade Security** - Dilengkapi dengan rate limiting, input validation, security headers, CORS, dan logging.
 
 ## Fitur
 
+### Core Features
 - ✅ Menentukan ring berdasarkan koordinat langsung (latitude/longitude)
 - ✅ Menentukan ring berdasarkan alamat (kecamatan dan kelurahan)
 - ✅ Geocoding otomatis menggunakan OpenStreetMap Nominatim API
@@ -11,6 +18,16 @@ API berbasis Node.js dengan Fastify untuk menentukan ring (zona radius) dari sua
 - ✅ Support multiple rings (ring1, ring2, ring3)
 - ✅ Custom range radius per ring
 - ✅ Response format JSON yang informatif
+
+### Security Features
+- 🔒 **Rate Limiting** - Proteksi dari DDoS dan API abuse (100 req/min default)
+- 🔒 **Input Validation** - Validasi ketat dengan JSON Schema
+- 🔒 **Security Headers** - Helmet.js (XSS, Clickjacking protection)
+- 🔒 **CORS Configuration** - Konfigurasi cross-origin yang aman
+- 🔒 **Request Timeout** - Proteksi dari slow attacks (10s timeout)
+- 🔒 **Size Limits** - Response size limit (1MB max)
+- 🔒 **Structured Logging** - Request tracking dengan sensitive data redaction
+- 🔒 **Graceful Shutdown** - Proper signal handling
 
 ## Instalasi
 
@@ -31,12 +48,36 @@ cd kecamatankelurahan_by_radius
 npm install
 ```
 
-3. Jalankan server:
+3. (Optional) Copy dan configure environment variables:
+```bash
+cp .env.example .env
+# Edit .env sesuai kebutuhan
+```
+
+4. Jalankan server:
 ```bash
 npm start
 ```
 
 Server akan berjalan di `http://localhost:3001`
+
+### Production Deployment
+
+Untuk production, gunakan environment variables dan process manager:
+
+```bash
+# Set environment
+export NODE_ENV=production
+export PORT=3001
+export RATE_LIMIT_MAX=100
+export CORS_ORIGIN=https://yourdomain.com
+
+# Using PM2
+npm install -g pm2
+pm2 start server.js --name ring-api
+pm2 startup
+pm2 save
+```
 
 ## Cara Penggunaan
 
@@ -251,7 +292,64 @@ npm run dev
 
 ### Environment Variables
 
-- `PORT` - Port untuk menjalankan server (default: 3001)
+```bash
+# Server Configuration
+PORT=3001                    # Port server
+NODE_ENV=production          # Environment (development/production)
+HOST=0.0.0.0                # Bind address
+
+# Security Configuration
+RATE_LIMIT_MAX=100          # Max requests per time window
+RATE_LIMIT_TIME_WINDOW=60000 # Time window in milliseconds (1 minute)
+
+# CORS Configuration
+CORS_ORIGIN=*               # Allowed origins (use specific domains in production)
+
+# Logging
+LOG_LEVEL=info              # Log level (error, warn, info, debug, trace)
+```
+
+## Security
+
+API ini dilengkapi dengan fitur keamanan enterprise-grade:
+
+### Proteksi yang Diimplementasikan
+
+- ✅ **Rate Limiting** - Mencegah DDoS dan API abuse
+- ✅ **Input Validation** - Validasi ketat dengan JSON Schema
+- ✅ **Security Headers** - Helmet.js (XSS, Clickjacking, MIME sniffing protection)
+- ✅ **CORS Configuration** - Konfigurasi cross-origin yang aman
+- ✅ **Request Timeout & Size Limits** - Proteksi dari slow attacks
+- ✅ **Structured Logging** - Audit trail dengan sensitive data redaction
+- ✅ **Safe Error Handling** - Tidak expose internal details di production
+- ✅ **Graceful Shutdown** - Proper signal handling
+
+### Security Best Practices
+
+**📖 Dokumentasi lengkap**: Lihat [SECURITY.md](SECURITY.md) untuk detail keamanan, konfigurasi production, dan security testing.
+
+**⚠️ Rekomendasi Production**:
+1. Set `NODE_ENV=production`
+2. Gunakan HTTPS (via reverse proxy)
+3. Set CORS origin yang spesifik
+4. Monitor rate limit violations
+5. Regular security audit: `npm audit`
+
+### Health Check
+
+Endpoint untuk monitoring:
+```
+GET /health
+```
+
+Response:
+```json
+{
+  "status": "healthy",
+  "timestamp": "2024-11-16T00:00:00.000Z",
+  "uptime": 123.45
+}
+```
 
 ## Kontribusi
 
