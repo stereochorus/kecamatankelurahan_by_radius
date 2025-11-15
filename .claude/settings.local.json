@@ -10,7 +10,14 @@
       "Bash(timeout 5 bash:*)",
       "Bash(git init:*)",
       "Bash(git add:*)",
-      "Bash(git ls-tree:*)"
+      "Bash(git ls-tree:*)",
+      "Bash(NODE_ENV=development npm start:*)",
+      "Bash(for i in {1..105})",
+      "Bash(do curl -s -w '\\nRequest $i - Status: %{http_code}\\n' \"http://localhost:3001/search?lat=-6.294847&lon=106.964050&ring1=0-5&ring2=5-10&tujuanlat=-6.300000&tujuanlon=106.970000\")",
+      "Bash(done)",
+      "Bash(NODE_ENV=production PORT=3001 npm start:*)",
+      "Bash(seq:*)",
+      "Bash(xargs:*)"
     ],
     "deny": [],
     "ask": []

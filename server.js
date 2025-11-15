@@ -1,13 +1,18 @@
 const fastify = require('fastify')({
   logger: {
     level: process.env.LOG_LEVEL || 'info',
-    redact: ['req.headers.authorization'], // Redact sensitive data from logs
+    redact: ['req.headers.authorization', 'req.headers.cookie'], // Redact sensitive data from logs
     serializers: {
       req(request) {
+        // Safely truncate long values
+        const truncate = (str, maxLen = 200) => {
+          if (!str) return str;
+          return str.length > maxLen ? str.substring(0, maxLen) + '...' : str;
+        };
+
         return {
           method: request.method,
-          url: request.url,
-          headers: request.headers,
+          url: truncate(request.url, 500),
           hostname: request.hostname,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort
@@ -18,7 +23,9 @@ const fastify = require('fastify')({
   trustProxy: true, // Important for rate limiting behind reverse proxy
   disableRequestLogging: false,
   requestIdHeader: 'x-request-id',
-  requestIdLogLabel: 'reqId'
+  requestIdLogLabel: 'reqId',
+  bodyLimit: 1048576, // 1MB max body size
+  maxParamLength: 500 // Limit URL parameter length
 });
 
 const https = require('https');
@@ -96,48 +103,59 @@ const searchQuerySchema = {
   properties: {
     lat: {
       type: 'string',
-      pattern: '^-?([0-8]?[0-9]|90)(\\.[0-9]{1,10})?$',
+      pattern: '^-?(?:[0-8]?[0-9]|90)(?:\\.[0-9]{1,10})?$',
+      minLength: 1,
+      maxLength: 20,
       description: 'Latitude between -90 and 90'
     },
     lon: {
       type: 'string',
-      pattern: '^-?(1[0-7][0-9]|[0-9]{1,2})(\\.[0-9]{1,10})?$',
+      pattern: '^-?(?:1[0-7][0-9]|[0-9]{1,2})(?:\\.[0-9]{1,10})?$',
+      minLength: 1,
+      maxLength: 20,
       description: 'Longitude between -180 and 180'
     },
     ring1: {
       type: 'string',
-      pattern: '^\\d+(\\.\\d+)?-\\d+(\\.\\d+)?$',
+      pattern: '^[0-9]{1,5}(?:\\.[0-9]{1,2})?-[0-9]{1,5}(?:\\.[0-9]{1,2})?$',
+      minLength: 3,
       maxLength: 20
     },
     ring2: {
       type: 'string',
-      pattern: '^\\d+(\\.\\d+)?-\\d+(\\.\\d+)?$',
+      pattern: '^[0-9]{1,5}(?:\\.[0-9]{1,2})?-[0-9]{1,5}(?:\\.[0-9]{1,2})?$',
+      minLength: 3,
       maxLength: 20
     },
     ring3: {
       type: 'string',
-      pattern: '^\\d+(\\.\\d+)?-\\d+(\\.\\d+)?$',
+      pattern: '^[0-9]{1,5}(?:\\.[0-9]{1,2})?-[0-9]{1,5}(?:\\.[0-9]{1,2})?$',
+      minLength: 3,
       maxLength: 20
     },
     tujuanlat: {
       type: 'string',
-      pattern: '^-?([0-8]?[0-9]|90)(\\.[0-9]{1,10})?$'
+      pattern: '^-?(?:[0-8]?[0-9]|90)(?:\\.[0-9]{1,10})?$',
+      minLength: 1,
+      maxLength: 20
     },
     tujuanlon: {
       type: 'string',
-      pattern: '^-?(1[0-7][0-9]|[0-9]{1,2})(\\.[0-9]{1,10})?$'
+      pattern: '^-?(?:1[0-7][0-9]|[0-9]{1,2})(?:\\.[0-9]{1,10})?$',
+      minLength: 1,
+      maxLength: 20
     },
     kecamatan: {
       type: 'string',
       minLength: 2,
       maxLength: 100,
-      pattern: '^[a-zA-Z0-9\\s\\-]+$'
+      pattern: '^[a-zA-Z0-9\\s-]{2,100}$'
     },
     kelurahan: {
       type: 'string',
       minLength: 2,
       maxLength: 100,
-      pattern: '^[a-zA-Z0-9\\s\\-]+$'
+      pattern: '^[a-zA-Z0-9\\s-]{2,100}$'
     }
   }
 };
@@ -149,10 +167,17 @@ const searchQuerySchema = {
 // Sanitize string input to prevent injection
 function sanitizeInput(input) {
   if (typeof input !== 'string') return input;
+
+  // Limit length to prevent abuse
+  if (input.length > 200) {
+    input = input.substring(0, 200);
+  }
+
   return input.trim()
     .replace(/[<>]/g, '') // Remove < and >
     .replace(/javascript:/gi, '')
-    .replace(/on\w+\s*=/gi, ''); // Remove event handlers
+    .replace(/on\w+\s*=/gi, '') // Remove event handlers
+    .replace(/[\x00-\x1F\x7F]/g, ''); // Remove control characters
 }
 
 // Fungsi untuk melakukan request HTTPS dengan timeout
@@ -200,10 +225,16 @@ async function geocodeAddress(kecamatan, kelurahan) {
   const cleanKecamatan = sanitizeInput(kecamatan);
   const cleanKelurahan = kelurahan ? sanitizeInput(kelurahan) : null;
 
+  // Additional validation - prevent empty or invalid inputs
+  if (!cleanKecamatan || cleanKecamatan.length < 2) {
+    return null;
+  }
+
   const searchQuery = cleanKelurahan
     ? `${cleanKelurahan}, ${cleanKecamatan}, Indonesia`
     : `${cleanKecamatan}, Indonesia`;
 
+  // Prevent SSRF by only allowing nominatim.openstreetmap.org
   const url = `https://nominatim.openstreetmap.org/search?` +
     `q=${encodeURIComponent(searchQuery)}&` +
     `format=json&` +
@@ -218,16 +249,25 @@ async function geocodeAddress(kecamatan, kelurahan) {
       }
     });
 
-    if (results && results.length > 0) {
+    if (results && Array.isArray(results) && results.length > 0) {
+      const lat = parseFloat(results[0].lat);
+      const lon = parseFloat(results[0].lon);
+
+      // Validate returned coordinates are valid
+      if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        fastify.log.warn({ lat, lon }, 'Invalid coordinates from geocoding service');
+        return null;
+      }
+
       return {
-        lat: parseFloat(results[0].lat),
-        lon: parseFloat(results[0].lon),
-        display_name: results[0].display_name
+        lat: lat,
+        lon: lon,
+        display_name: sanitizeInput(results[0].display_name || 'Unknown')
       };
     }
     return null;
   } catch (error) {
-    fastify.log.error({ err: error }, 'Geocoding error');
+    fastify.log.error({ err: { message: error.message } }, 'Geocoding error');
     return null;
   }
 }
@@ -274,7 +314,8 @@ function validateCoordinate(lat, lon) {
 function validateRing(ring) {
   if (!ring) return { valid: true };
 
-  const match = ring.match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/);
+  // Prevent ReDoS by using a simpler, safer regex with quantifier limits
+  const match = ring.match(/^([0-9]{1,5}(?:\.[0-9]{1,2})?)-([0-9]{1,5}(?:\.[0-9]{1,2})?)$/);
   if (!match) {
     return { valid: false, error: 'Format ring tidak valid. Gunakan format: min-max (contoh: 0-5)' };
   }
@@ -282,6 +323,15 @@ function validateRing(ring) {
   const [, min, max] = match;
   const minDist = parseFloat(min);
   const maxDist = parseFloat(max);
+
+  // Additional validation
+  if (isNaN(minDist) || isNaN(maxDist)) {
+    return { valid: false, error: 'Nilai ring harus berupa angka yang valid' };
+  }
+
+  if (minDist < 0 || maxDist < 0) {
+    return { valid: false, error: 'Nilai ring tidak boleh negatif' };
+  }
 
   if (minDist >= maxDist) {
     return { valid: false, error: 'Nilai minimum harus lebih kecil dari maksimum' };
@@ -556,24 +606,39 @@ fastify.setNotFoundHandler((_request, reply) => {
 
 // Error handler
 fastify.setErrorHandler((error, request, reply) => {
-  request.log.error({ err: error, url: request.url }, 'Request error');
+  // Safely log error without leaking sensitive info
+  request.log.error({
+    err: {
+      message: error.message,
+      statusCode: error.statusCode,
+      code: error.code
+    },
+    url: request.url
+  }, 'Request error');
 
-  // Don't leak error details in production
+  // Never leak error details in production
   const isDev = process.env.NODE_ENV === 'development';
 
   if (error.validation) {
     return reply.code(400).send({
       statusCode: 400,
       error: 'Bad Request',
-      message: 'Validasi input gagal',
-      details: isDev ? error.validation : undefined
+      message: 'Validasi input gagal'
+      // NEVER expose validation details even in dev - can leak business logic
     });
   }
 
-  reply.code(error.statusCode || 500).send({
-    statusCode: error.statusCode || 500,
-    error: error.name || 'Internal Server Error',
-    message: isDev ? error.message : 'Terjadi kesalahan pada server'
+  // Safe error response
+  const statusCode = error.statusCode || 500;
+  const errorName = statusCode === 500 ? 'Internal Server Error' : (error.name || 'Error');
+  const errorMessage = isDev && statusCode !== 500
+    ? error.message
+    : (statusCode === 500 ? 'Terjadi kesalahan pada server' : 'Request tidak valid');
+
+  reply.code(statusCode).send({
+    statusCode: statusCode,
+    error: errorName,
+    message: errorMessage
   });
 });
 
